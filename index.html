@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#003366">
+  <title>LPRL FieldMate - Sistem Terpadu Surveyor</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="apple-touch-icon" href="/logo-kkp.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+  <!-- Header Aplikasi dengan Logo KKP -->
+  <header class="app-header">
+    <div class="header-brand">
+      <img src="/logo-kkp.png" alt="Logo KKP" class="header-logo" onerror="this.style.display='none'">
+      <div>
+        <h1>LPRL FieldMate</h1>
+        <p>Loka Penataan Ruang Laut Serang</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button type="button" id="btn-install-pwa" class="btn-install hidden">Install App</button>
+      <span id="status-koneksi" class="badge-online">Online</span>
+    </div>
+  </header>
+
+  <!-- Panel Manajemen Folder Sesi & Pengaturan Pra-Survei -->
+  <section class="control-panel">
+    <div class="folder-bar">
+      <div class="input-group" style="flex: 1; margin-bottom: 0;">
+        <label for="pilih-folder-sesi">Folder / Riwayat Kegiatan Tersimpan:</label>
+        <select id="pilih-folder-sesi"></select>
+      </div>
+      <button type="button" id="btn-folder-baru" class="btn-primary btn-folder-add">+ Folder Baru</button>
+    </div>
+
+    <div class="grid-2" style="margin-top: 12px;">
+      <div class="input-group">
+        <label for="nama-misi">Nama Folder / Lokasi Survei Aktif:</label>
+        <input type="text" id="nama-misi" placeholder="Contoh: Survei Sedimen Carita">
+      </div>
+      <div class="input-group">
+        <label for="jenis-survei">Template Parameter Survei:</label>
+        <select id="jenis-survei">
+          <option value="sedimen">Pengambilan Sampel Sedimen</option>
+          <option value="pkkprl">Verifikasi Lapangan PKKPRL</option>
+          <option value="ekosistem">Pemetaan Ekosistem Pesisir</option>
+          <option value="custom">Catatan Umum / Custom</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="input-group">
+      <label for="input-kml">Impor Rencana Titik / Poligon (.KML):</label>
+      <input type="file" id="input-kml" accept=".kml">
+    </div>
+
+    <!-- Banner Info Target Navigasi Aktif -->
+    <div id="nav-banner" class="nav-banner hidden">
+      <span id="nav-info">Target: - | Jarak: - m</span>
+      <button type="button" id="btn-batal-nav" class="btn-small">Tutup</button>
+    </div>
+
+    <!-- Tombol Aksi Marking Utama -->
+    <div class="action-buttons">
+      <button type="button" id="btn-gps-hp" class="btn-primary">Marking GPS HP</button>
+      <button type="button" id="btn-buka-manual" class="btn-secondary">Input Manual / Garmin</button>
+    </div>
+
+    <!-- Form Input Manual Koordinat Sekali Tempel (DMS & Desimal) -->
+    <div id="panel-input-manual" class="manual-box hidden">
+      <h4>Input Koordinat Manual (DMS atau Desimal)</h4>
+      <div class="input-group" style="margin-top:8px;">
+        <label for="manual-coord-single">Tempel Koordinat (Pisahkan dengan spasi):</label>
+        <input type="text" id="manual-coord-single" placeholder='Contoh: 6°20&apos;51.05"S 105°49&apos;34.26"E atau -6.347514 105.826183'>
+      </div>
+      <div class="action-buttons">
+        <button type="button" id="btn-proses-manual" class="btn-success">Konversi & Gunakan Titik</button>
+        <button type="button" id="btn-tutup-manual" class="btn-secondary">Batal</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Peta Navigasi & Pelacak Posisi Live -->
+  <main class="map-wrapper">
+    <div id="map"></div>
+    <button type="button" id="btn-kompas-aktif" class="btn-kompas">Aktifkan Kompas</button>
+    <button type="button" id="btn-locate-me" class="btn-locate-me">Posisi Saya</button>
+  </main>
+
+  <!-- Panel Pencatatan Stasiun & Kamera Live Timemark -->
+  <section id="form-stasiun-panel" class="form-panel hidden">
+    <div class="panel-header">
+      <h3 id="judul-form-stasiun">Data Titik ST-01</h3>
+      <span id="coord-form-stasiun" class="coord-tag">-6.150000, 105.850000</span>
+    </div>
+
+    <div id="dynamic-fields-container"></div>
+
+    <!-- Kamera Live Ala Timemark -->
+    <div class="input-group">
+      <label>Dokumentasi Lapangan (Kamera Live Timemark KKP):</label>
+      <button type="button" id="btn-buka-kamera" class="btn-primary" style="width:100%; margin-bottom:8px;">
+        Buka Kamera Live Timemark
+      </button>
+
+      <div id="kamera-live-box" class="camera-container hidden">
+        <video id="video-live" autoplay playsinline></video>
+        
+        <div class="timemark-overlay">
+          <img src="/logo-kkp.png" alt="KKP" class="tm-logo" onerror="this.style.display='none'">
+          <div class="tm-info">
+            <div class="tm-instansi">KEMENTERIAN KELAUTAN DAN PERIKANAN</div>
+            <div class="tm-unit">LOKA PENATAAN RUANG LAUT SERANG</div>
+            <div id="tm-misi-stasiun" class="tm-highlight">Misi Survei | ST-01</div>
+            <div id="tm-coord">Koordinat: -6.150000, 105.850000</div>
+            <div id="tm-waktu">Waktu: Memuat jam...</div>
+          </div>
+        </div>
+
+        <div class="camera-controls">
+          <button type="button" id="btn-jepret-foto" class="btn-capture">Jepret Foto</button>
+          <button type="button" id="btn-ganti-kamera" class="btn-switch">Putar Kamera</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pratinjau Hasil Foto Geotagging -->
+    <div id="preview-foto-box" class="preview-box hidden">
+      <img id="preview-foto-img" alt="Hasil Geotagging KKP">
+      <div class="action-buttons" style="margin-top:8px;">
+        <a id="btn-unduh-foto-langsung" class="btn-export btn-download-link" download="foto_stasiun.jpg">Simpan Foto ke Perangkat</a>
+        <button type="button" id="btn-foto-ulang" class="btn-secondary">Ambil Ulang</button>
+      </div>
+    </div>
+
+    <div class="action-buttons" style="margin-top:14px;">
+      <button type="button" id="btn-simpan-stasiun" class="btn-success">Simpan ke Folder Ini</button>
+      <button type="button" id="btn-batal-stasiun" class="btn-secondary">Batal</button>
+    </div>
+  </section>
+
+  <!-- Daftar Hasil Marking Folder Aktif & Tombol Ekspor -->
+  <section class="log-panel">
+    <div class="log-header">
+      <div>
+        <h3 id="judul-folder-aktif">Isi Folder: Survei Lapangan (<span id="jumlah-titik">0</span> Titik)</h3>
+        <small id="info-total-arsip" style="color:#475569;">Total arsip tersimpan di perangkat: 0 titik dalam 0 folder</small>
+      </div>
+      <div class="export-buttons">
+        <button type="button" id="btn-export-zip-folder" class="btn-success btn-compact">ZIP Folder Ini</button>
+        <button type="button" id="btn-export-zip-semua" class="btn-primary btn-compact">ZIP Semua Folder</button>
+        <button type="button" id="btn-export-csv" class="btn-export btn-compact">CSV Folder</button>
+        <button type="button" id="btn-hapus-folder" class="btn-danger-small btn-compact">Hapus Folder Ini</button>
+      </div>
+    </div>
+    <ul id="daftar-titik">
+      <li class="empty-msg">Belum ada titik di dalam folder ini.</li>
+    </ul>
+  </section>
+
+  <canvas id="watermark-canvas" style="display:none;"></canvas>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/@tmcw/togeojson@5.8.1/dist/togeojson.umd.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="/script.js"></script>
+</body>
+</html>
