@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lprl-fieldmate-cache-v6';
+const CACHE_NAME = 'lprl-fieldmate-cache-v7';
 const CORE_ASSETS = [
   '/',
   '/index.html',
