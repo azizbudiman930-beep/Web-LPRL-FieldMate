@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lprl-fieldmate-cache-v3';
+const CACHE_NAME = 'lprl-fieldmate-cache-v6';
 const CORE_ASSETS = [
   '/',
   '/index.html',
@@ -39,15 +39,19 @@ self.addEventListener('fetch', (event) => {
 
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/', clone));
-          return response;
-        })
-        .catch(async () => {
-          return (await caches.match('/')) || (await caches.match('/index.html'));
-        })
+      caches.match('/').then((cachedPage) => {
+        const networkFetch = fetch(event.request)
+          .then((response) => {
+            if (response && response.status === 200) {
+              const clone = response.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('/', clone));
+            }
+            return response;
+          })
+          .catch(() => cachedPage);
+
+        return cachedPage || networkFetch;
+      })
     );
     return;
   }

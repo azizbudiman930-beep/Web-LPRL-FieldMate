@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#003366">
+  <meta name="theme-color" content="#00203f">
   <title>LPRL FieldMate - Sistem Terpadu Surveyor</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="apple-touch-icon" href="/logo-kkp.png">
@@ -12,12 +12,33 @@
 </head>
 <body>
 
+  <!-- Splash Screen Animasi Pembuka -->
+  <div id="splash-screen" class="splash-screen">
+    <div class="splash-content">
+      <div class="splash-logo-wrapper">
+        <div class="splash-ring-outer"></div>
+        <div class="splash-ring-inner"></div>
+        <div class="splash-circle-bg">
+          <img src="/logo-kkp.png" alt="Logo KKP" class="splash-logo" onerror="this.style.display='none'">
+        </div>
+      </div>
+      <h1 class="splash-title">LPRL FieldMate</h1>
+      <p class="splash-subtitle">Loka Penataan Ruang Laut Serang<br>Kementerian Kelautan dan Perikanan</p>
+      <div class="splash-loader">
+        <div class="splash-loader-bar"></div>
+      </div>
+      <span class="splash-version">Versi 1.0 • Surveyor Edition</span>
+    </div>
+  </div>
+
   <!-- Header Aplikasi dengan Logo KKP -->
   <header class="app-header">
     <div class="header-brand">
-      <img src="/logo-kkp.png" alt="Logo KKP" class="header-logo" onerror="this.style.display='none'">
+      <div class="header-logo-circle">
+        <img src="/logo-kkp.png" alt="Logo KKP" class="header-logo" onerror="this.style.display='none'">
+      </div>
       <div>
-        <h1>LPRL FieldMate</h1>
+        <h1>LPRL FieldMate <span class="header-ver">v1.0</span></h1>
         <p>Loka Penataan Ruang Laut Serang</p>
       </div>
     </div>
@@ -39,7 +60,7 @@
 
     <div class="grid-2" style="margin-top: 12px;">
       <div class="input-group">
-        <label for="nama-misi">Nama Folder / Lokasi Survei Aktif:</label>
+        <label for="nama-misi">Nama Folder / Kegiatan Survei Aktif:</label>
         <input type="text" id="nama-misi" placeholder="Contoh: Survei Sedimen Carita">
       </div>
       <div class="input-group">
@@ -91,18 +112,33 @@
     <button type="button" id="btn-locate-me" class="btn-locate-me">Posisi Saya</button>
   </main>
 
-  <!-- Panel Pencatatan Stasiun & Kamera Live Timemark -->
+  <!-- Panel Pencatatan Stasiun & Kamera Live Timemark Multi-Foto -->
   <section id="form-stasiun-panel" class="form-panel hidden">
     <div class="panel-header">
       <h3 id="judul-form-stasiun">Data Titik ST-01</h3>
       <span id="coord-form-stasiun" class="coord-tag">-6.150000, 105.850000</span>
     </div>
 
+    <!-- Alamat Otomatis Ala Timemark (Otomatis Terdeteksi & Bisa Diedit) -->
+    <div class="input-group">
+      <label for="alamat-stasiun-aktif">Alamat / Lokasi Geotagging (Otomatis dari Koordinat):</label>
+      <input type="text" id="alamat-stasiun-aktif" placeholder="Mendeteksi nama jalan, kelurahan, kecamatan, kota...">
+    </div>
+
     <div id="dynamic-fields-container"></div>
 
-    <!-- Kamera Live Ala Timemark -->
+    <!-- Pengaturan & Kamera Live Ala Timemark -->
     <div class="input-group">
-      <label>Dokumentasi Lapangan (Kamera Live Timemark KKP):</label>
+      <label for="orientasi-foto">Rasio & Orientasi Foto (Standar 4:3):</label>
+      <select id="orientasi-foto" style="margin-bottom: 8px;">
+        <option value="auto">Otomatis 4:3 (Ikut Rotasi Perangkat)</option>
+        <option value="landscape">Landscape 4:3 (Mendatar — Rekomendasi Laporan)</option>
+        <option value="portrait">Portrait 4:3 (Tegak — Layar HP Berdiri)</option>
+      </select>
+
+      <label for="keterangan-foto-aktif">Keterangan Foto Berikutnya (Opsional):</label>
+      <input type="text" id="keterangan-foto-aktif" placeholder="Contoh: Kondisi Sekitar / Sampel Sedimen / Alat Grab" style="margin-bottom: 8px;">
+
       <button type="button" id="btn-buka-kamera" class="btn-primary" style="width:100%; margin-bottom:8px;">
         Buka Kamera Live Timemark
       </button>
@@ -110,35 +146,38 @@
       <div id="kamera-live-box" class="camera-container hidden">
         <video id="video-live" autoplay playsinline></video>
         
-        <div class="timemark-overlay">
-          <img src="/logo-kkp.png" alt="KKP" class="tm-logo" onerror="this.style.display='none'">
-          <div class="tm-info">
-            <div class="tm-instansi">KEMENTERIAN KELAUTAN DAN PERIKANAN</div>
-            <div class="tm-unit">LOKA PENATAAN RUANG LAUT SERANG</div>
-            <div id="tm-misi-stasiun" class="tm-highlight">Misi Survei | ST-01</div>
-            <div id="tm-coord">Koordinat: -6.150000, 105.850000</div>
-            <div id="tm-waktu">Waktu: Memuat jam...</div>
+        <!-- Preview Overlay Ala Timemark -->
+        <div class="tm-live-card">
+          <div class="tm-live-top">
+            <span id="tm-jam-besar" class="tm-big-time">07:30</span>
+            <img src="/logo-kkp.png" alt="KKP" class="tm-card-logo" onerror="this.style.display='none'">
+          </div>
+          <div class="tm-live-details">
+            <div id="tm-tanggal-live" class="tm-date">Jumat, 27 November 2026</div>
+            <div id="tm-alamat-live" class="tm-loc">Mendeteksi alamat lokasi...</div>
+            <div id="tm-coord-live" class="tm-coord">6.150000°S, 105.850000°E</div>
           </div>
         </div>
 
         <div class="camera-controls">
           <button type="button" id="btn-jepret-foto" class="btn-capture">Jepret Foto</button>
           <button type="button" id="btn-ganti-kamera" class="btn-switch">Putar Kamera</button>
+          <button type="button" id="btn-tutup-kamera" class="btn-secondary">Selesai Foto</button>
         </div>
       </div>
     </div>
 
-    <!-- Pratinjau Hasil Foto Geotagging -->
-    <div id="preview-foto-box" class="preview-box hidden">
-      <img id="preview-foto-img" alt="Hasil Geotagging KKP">
-      <div class="action-buttons" style="margin-top:8px;">
-        <a id="btn-unduh-foto-langsung" class="btn-export btn-download-link" download="foto_stasiun.jpg">Simpan Foto ke Perangkat</a>
-        <button type="button" id="btn-foto-ulang" class="btn-secondary">Ambil Ulang</button>
+    <!-- Galeri Multi-Foto dalam Stasiun Aktif -->
+    <div id="galeri-stasiun-box" class="preview-box hidden">
+      <div class="galeri-header">
+        <strong>Foto Terambil di Titik Ini (<span id="jumlah-foto-stasiun">0</span> Foto):</strong>
+        <small style="color:#475569;">Bisa tambah foto sebanyak yang diperlukan</small>
       </div>
+      <div id="daftar-foto-stasiun" class="photo-grid"></div>
     </div>
 
     <div class="action-buttons" style="margin-top:14px;">
-      <button type="button" id="btn-simpan-stasiun" class="btn-success">Simpan ke Folder Ini</button>
+      <button type="button" id="btn-simpan-stasiun" class="btn-success">Simpan Titik & Semua Foto</button>
       <button type="button" id="btn-batal-stasiun" class="btn-secondary">Batal</button>
     </div>
   </section>

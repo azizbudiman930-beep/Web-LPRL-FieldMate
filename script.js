@@ -1,13 +1,21 @@
 // =========================================================================
-// 0. REGISTRASI SERVICE WORKER (PWA OFFLINE) & TOMBOL INSTALL
+// 0. ANIMASI SPLASH SCREEN & REGISTRASI SERVICE WORKER (PWA OFFLINE)
 // =========================================================================
-if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
-  window.addEventListener('load', () => {
+window.addEventListener('load', () => {
+  const splash = document.getElementById('splash-screen');
+  if (splash) {
+    setTimeout(() => {
+      splash.classList.add('fade-out');
+      setTimeout(() => splash.remove(), 650);
+    }, 1400);
+  }
+
+  if ('serviceWorker' in navigator && window.location.protocol !== 'file:') {
     navigator.serviceWorker.register('/sw.js').catch((err) => {
       console.warn('Registrasi Service Worker gagal:', err);
     });
-  });
-}
+  }
+});
 
 let deferredPromptPWA = null;
 const btnInstallPWA = document.getElementById('btn-install-pwa');
@@ -31,7 +39,7 @@ btnInstallPWA.addEventListener('click', async () => {
 // =========================================================================
 // 1. DATABASE LOKAL PERMANEN (INDEXEDDB) BERBASIS FOLDER / SESI KEGIATAN
 // =========================================================================
-const DB_NAME = 'LPRL_FieldMate_DB_V2';
+const DB_NAME = 'LPRL_FieldMate_DB_V3';
 const STORE_NAME = 'stasiun_survei';
 let dbInstance = null;
 
@@ -101,7 +109,7 @@ async function hapusByFolderKey(folderKeyTarget) {
 }
 
 // =========================================================================
-// 2. KONVERTER KOORDINAT CERDAS (DMS & DESIMAL SEKALI TEMPEL)
+// 2. KONVERTER KOORDINAT & AUTO REVERSE-GEOCODING ALAMAT ALA TIMEMARK
 // =========================================================================
 function parseKoordinatInput(teksInput) {
   const bersih = teksInput.trim();
@@ -127,15 +135,17 @@ function parseKoordinatInput(teksInput) {
     let lngDec = lngDeg + (lngMin / 60) + (lngSec / 3600);
     if (lngDir === 'W' || lngDir === 'B' || lngDir === 'BB') lngDec = -lngDec;
 
-    return { lat: latDec, lng: lngDec, formatAsli: bersih };
+    return { lat: latDec, lng: lngDec };
   }
 
   const bagian = bersih.split(/[\s,;]+/).filter(Boolean);
   if (bagian.length >= 2) {
-    const latVal = parseFloat(bagian[0]);
-    const lngVal = parseFloat(bagian[1]);
+    const latVal = parseFloat(bagian[0].replace(/[°NSLU]/gi, ''));
+    const lngVal = parseFloat(bagian[1].replace(/[°EWBT]/gi, ''));
     if (!isNaN(latVal) && !isNaN(lngVal) && Math.abs(latVal) <= 90 && Math.abs(lngVal) <= 180) {
-      return { lat: latVal, lng: lngVal, formatAsli: bersih };
+      const finalLat = /[S]/i.test(bagian[0]) ? -Math.abs(latVal) : latVal;
+      const finalLng = /[W]/i.test(bagian[1]) ? -Math.abs(lngVal) : lngVal;
+      return { lat: finalLat, lng: finalLng };
     }
   }
 
@@ -155,6 +165,76 @@ function formatDesimalKeDMS(lat, lng) {
   return `${konversi(lat, 'N', 'S')} ${konversi(lng, 'E', 'W')}`;
 }
 
+function formatDerajatTimemark(lat, lng) {
+  const latStr = `${Math.abs(parseFloat(lat)).toFixed(6)}°${parseFloat(lat) >= 0 ? 'N' : 'S'}`;
+  const lngStr = `${Math.abs(parseFloat(lng)).toFixed(6)}°${parseFloat(lng) >= 0 ? 'E' : 'W'}`;
+  return `${latStr}, ${lngStr}`;
+}
+
+function buatKodeFotoUnik() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let hasil = '';
+  for (let i = 0; i < 14; i++) {
+    hasil += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return hasil;
+}
+
+async function deteksiAlamatOtomatis(lat, lng) {
+  if (!navigator.onLine) {
+    return `Wilayah Perairan / Offline (${formatDerajatTimemark(lat, lng)})`;
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 3500);
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&accept-language=id`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.address) {
+        const a = data.address;
+        const tempat = a.neighbourhood || a.suburb || a.village || a.hamlet || a.road || '';
+        const kec = a.city_district || a.district || a.subdistrict || '';
+        const kota = a.city || a.county || a.regency || '';
+        const prov = a.state || '';
+        const kodePos = a.postcode || '';
+
+        const bagian = [
+          tempat,
+          kec ? (kec.toLowerCase().startsWith('kec') ? kec : `Kec. ${kec}`) : '',
+          kota,
+          `${prov} ${kodePos}`.trim()
+        ].filter(Boolean);
+
+        if (bagian.length > 0) {
+          return bagian.join(', ');
+        }
+        if (data.display_name) {
+          return data.display_name.split(',').slice(0, 4).join(', ').trim();
+        }
+      }
+    }
+  } catch (e) {
+    // Lanjut ke cadangan kedua jika Nominatim lambat
+  }
+
+  try {
+    const res2 = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=id`);
+    if (res2.ok) {
+      const d2 = await res2.json();
+      const bagian2 = [d2.locality, d2.city, d2.principalSubdivision].filter(Boolean);
+      if (bagian2.length > 0) return bagian2.join(', ');
+    }
+  } catch (e2) {
+    // Abaikan jika gagal
+  }
+
+  return `Wilayah Survei (${formatDerajatTimemark(lat, lng)})`;
+}
+
 // =========================================================================
 // 3. INISIALISASI PETA, GRID KOORDINAT OFFLINE, & STATUS KONEKSI
 // =========================================================================
@@ -164,7 +244,6 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/
   attribution: 'Tiles &copy; Esri'
 }).addTo(map);
 
-// Lapisan Grid Garis Lintang & Bujur (Penyelamat Visual Saat Offline di Tengah Laut)
 const layerGridKoordinat = L.layerGroup().addTo(map);
 function gambarGridKoordinat() {
   layerGridKoordinat.clearLayers();
@@ -179,18 +258,12 @@ function gambarGridKoordinat() {
 
   for (let lat = startLat; lat <= endLat; lat += step) {
     L.polyline([[lat, startLng], [lat, endLng]], {
-      color: '#38bdf8',
-      weight: 0.7,
-      opacity: 0.35,
-      dashArray: '4, 6'
+      color: '#38bdf8', weight: 0.7, opacity: 0.35, dashArray: '4, 6'
     }).addTo(layerGridKoordinat);
   }
   for (let lng = startLng; lng <= endLng; lng += step) {
     L.polyline([[startLat, lng], [endLat, lng]], {
-      color: '#38bdf8',
-      weight: 0.7,
-      opacity: 0.35,
-      dashArray: '4, 6'
+      color: '#38bdf8', weight: 0.7, opacity: 0.35, dashArray: '4, 6'
     }).addTo(layerGridKoordinat);
   }
 }
@@ -225,7 +298,7 @@ let sudutKompasTerakhir = 0;
 
 let semuaArsipTitik = [];
 let stasiunAktif = null;
-let fotoBase64Aktif = null;
+let daftarFotoAktif = [];
 
 function dapatkanFolderAktifInfo() {
   const namaRaw = document.getElementById('nama-misi').value.trim() || 'Survei Lapangan Umum';
@@ -294,16 +367,11 @@ function mulaiPelacakanLive() {
 
       if (!markerPosisiSaya) {
         lingkaranAkurasi = L.circle([lat, lng], {
-          radius: akurasi,
-          color: '#38bdf8',
-          fillColor: '#0284c7',
-          fillOpacity: 0.2,
-          weight: 1
+          radius: akurasi, color: '#38bdf8', fillColor: '#0284c7', fillOpacity: 0.2, weight: 1
         }).addTo(map);
 
         markerPosisiSaya = L.marker([lat, lng], {
-          icon: buatIkonPanah(gpsHeading),
-          zIndexOffset: 1000
+          icon: buatIkonPanah(gpsHeading), zIndexOffset: 1000
         }).addTo(map).bindPopup('<b>Posisi Perangkat Anda Sekarang</b>');
 
         if (semuaArsipTitik.length === 0 && !layerKmlRencana) {
@@ -429,9 +497,7 @@ function perbaruiGarisNavigasi(latNow, lngNow) {
 
   if (garisNavigasi) map.removeLayer(garisNavigasi);
   garisNavigasi = L.polyline([[latNow, lngNow], [targetNavigasi.lat, targetNavigasi.lng]], {
-    color: jarak <= 15 ? '#22c55e' : '#ef4444',
-    weight: 3,
-    dashArray: '6, 8'
+    color: jarak <= 15 ? '#22c55e' : '#ef4444', weight: 3, dashArray: '6, 8'
   }).addTo(map);
 }
 
@@ -535,13 +601,14 @@ document.getElementById('btn-proses-manual').addEventListener('click', function(
   bukaFormStasiun(hasil.lat.toFixed(6), hasil.lng.toFixed(6), 'GPS Garmin / Manual');
 });
 
-function bukaFormStasiun(lat, lng, sumber) {
+async function bukaFormStasiun(lat, lng, sumber) {
   const folderInfo = dapatkanFolderAktifInfo();
   const titikDalamFolder = semuaArsipTitik.filter(t => t.folderKey === folderInfo.folderKey);
 
   const nomorUrut = titikDalamFolder.length + 1;
   const kode = `ST-${String(nomorUrut).padStart(2, '0')}`;
   const dms = formatDesimalKeDMS(parseFloat(lat), parseFloat(lng));
+  const derajatTm = formatDerajatTimemark(lat, lng);
   const waktu = new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + ' WIB';
 
   stasiunAktif = {
@@ -549,19 +616,25 @@ function bukaFormStasiun(lat, lng, sumber) {
     lat,
     lng,
     dms,
+    derajatTm,
     sumber,
     waktu,
+    alamat: 'Mendeteksi alamat lokasi...',
     folderKey: folderInfo.folderKey,
     misi: folderInfo.nama,
     jenisSurvei: folderInfo.jenis,
     labelJenis: folderInfo.labelJenis
   };
-  fotoBase64Aktif = null;
+  daftarFotoAktif = [];
   matikanKamera();
 
   document.getElementById('judul-form-stasiun').innerText = `${folderInfo.nama} — Titik ${kode}`;
-  document.getElementById('coord-form-stasiun').innerText = `${dms} (${lat}, ${lng})`;
-  document.getElementById('preview-foto-box').classList.add('hidden');
+  document.getElementById('coord-form-stasiun').innerText = `${derajatTm}`;
+  document.getElementById('keterangan-foto-aktif').value = '';
+
+  const inputAlamat = document.getElementById('alamat-stasiun-aktif');
+  inputAlamat.value = 'Mendeteksi alamat lokasi otomatis...';
+  renderGaleriFotoStasiunAktif();
 
   const container = document.getElementById('dynamic-fields-container');
   container.innerHTML = '';
@@ -577,10 +650,26 @@ function bukaFormStasiun(lat, lng, sumber) {
 
   document.getElementById('form-stasiun-panel').classList.remove('hidden');
   document.getElementById('form-stasiun-panel').scrollIntoView({ behavior: 'smooth' });
+
+  const alamatTerdeteksi = await deteksiAlamatOtomatis(parseFloat(lat), parseFloat(lng));
+  if (stasiunAktif && stasiunAktif.kode === kode) {
+    stasiunAktif.alamat = alamatTerdeteksi;
+    inputAlamat.value = alamatTerdeteksi;
+    const liveAlamatEl = document.getElementById('tm-alamat-live');
+    if (liveAlamatEl) liveAlamatEl.innerText = alamatTerdeteksi;
+  }
 }
 
+document.getElementById('alamat-stasiun-aktif').addEventListener('input', function() {
+  if (stasiunAktif) {
+    stasiunAktif.alamat = this.value;
+    const liveAlamatEl = document.getElementById('tm-alamat-live');
+    if (liveAlamatEl) liveAlamatEl.innerText = this.value || stasiunAktif.misi;
+  }
+});
+
 // =========================================================================
-// 7. KAMERA LIVE ALA TIMEMARK (AUTO-FIT PORTRAIT & LANDSCAPE)
+// 7. KAMERA LIVE TIMEMARK (4:3 + MINI-MAP + ALAMAT OTOMATIS + MULTI-FOTO)
 // =========================================================================
 let streamKameraAktif = null;
 let modeKameraBelakang = true;
@@ -607,7 +696,7 @@ async function nyalakanKameraLive() {
     video: {
       facingMode: modeKameraBelakang ? { ideal: 'environment' } : 'user',
       width: { ideal: 1280 },
-      height: { ideal: 720 }
+      height: { ideal: 960 }
     },
     audio: false
   };
@@ -616,17 +705,19 @@ async function nyalakanKameraLive() {
     streamKameraAktif = await navigator.mediaDevices.getUserMedia(constraints);
     videoEl.srcObject = streamKameraAktif;
     document.getElementById('kamera-live-box').classList.remove('hidden');
-    document.getElementById('preview-foto-box').classList.add('hidden');
 
-    document.getElementById('tm-misi-stasiun').innerText = `${stasiunAktif.misi} | Titik: ${stasiunAktif.kode}`;
-    document.getElementById('tm-coord').innerText = `${stasiunAktif.dms} (${stasiunAktif.lat}, ${stasiunAktif.lng})`;
+    const alamatAktif = document.getElementById('alamat-stasiun-aktif').value.trim() || stasiunAktif.alamat;
+    document.getElementById('tm-alamat-live').innerText = alamatAktif;
+    document.getElementById('tm-coord-live').innerText = stasiunAktif.derajatTm;
 
     const updateJam = () => {
-      const sekarang = new Date().toLocaleString('id-ID', {
-        weekday: 'short', day: '2-digit', month: 'short', year: 'numeric',
-        hour: '2-digit', minute: '2-digit', second: '2-digit'
-      }) + ' WIB';
-      document.getElementById('tm-waktu').innerText = `Waktu: ${sekarang}`;
+      const now = new Date();
+      document.getElementById('tm-jam-besar').innerText = now.toLocaleTimeString('id-ID', {
+        hour: '2-digit', minute: '2-digit'
+      }).replace('.', ':');
+      document.getElementById('tm-tanggal-live').innerText = now.toLocaleDateString('id-ID', {
+        weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+      });
     };
     updateJam();
     intervalJamTimemark = setInterval(updateJam, 1000);
@@ -636,154 +727,383 @@ async function nyalakanKameraLive() {
 }
 
 document.getElementById('btn-buka-kamera').addEventListener('click', nyalakanKameraLive);
+document.getElementById('btn-tutup-kamera').addEventListener('click', matikanKamera);
 
 document.getElementById('btn-ganti-kamera').addEventListener('click', function() {
   modeKameraBelakang = !modeKameraBelakang;
   nyalakanKameraLive();
 });
 
-document.getElementById('btn-foto-ulang').addEventListener('click', nyalakanKameraLive);
+function muatTileMiniMap(lat, lng, zoom = 15) {
+  return new Promise((resolve) => {
+    if (!navigator.onLine) return resolve(null);
+
+    const latRad = (lat * Math.PI) / 180;
+    const n = Math.pow(2, zoom);
+    const xTile = Math.floor(((lng + 180) / 360) * n);
+    const yTile = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = setTimeout(() => resolve(null), 2500);
+
+    img.onload = () => {
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${zoom}/${yTile}/${xTile}`;
+  });
+}
+
+function gambarMiniMapTimemark(ctx, x, y, size, imgTile) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x - 3, y - 3, size + 6, size + 6);
+
+  ctx.beginPath();
+  ctx.rect(x, y, size, size);
+  ctx.clip();
+
+  if (imgTile) {
+    ctx.drawImage(imgTile, x, y, size, size);
+  } else {
+    ctx.fillStyle = '#0f2942';
+    ctx.fillRect(x, y, size, size);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 4; i++) {
+      const step = (size / 4) * i;
+      ctx.beginPath(); ctx.moveTo(x + step, y); ctx.lineTo(x + step, y + size); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y + step); ctx.lineTo(x + size, y + step); ctx.stroke();
+    }
+    ctx.fillStyle = '#bae6fd';
+    ctx.font = `bold ${Math.round(size * 0.09)}px Arial`;
+    ctx.fillText('LPRL RADAR', x + 6, y + 14);
+  }
+
+  const cx = x + size / 2;
+  const cy = y + size / 2;
+  const r = Math.max(7, Math.round(size * 0.085));
+
+  ctx.fillStyle = '#ef4444';
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.6, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.85, cy - r * 0.2);
+  ctx.lineTo(cx + r * 0.85, cy - r * 0.2);
+  ctx.lineTo(cx, cy + r * 1.3);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(cx, cy - r * 0.6, r * 0.38, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
 
 function gambarLencanaVektorKKP(ctx, x, y, size) {
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(x, y, size, size);
   ctx.fillStyle = '#004b87';
   ctx.beginPath();
-  ctx.arc(x + size / 2, y + size / 2, (size / 2) - 4, 0, Math.PI * 2);
+  ctx.arc(x + size / 2, y + size / 2, size / 2, 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#facc15';
-  ctx.font = `bold ${Math.round(size * 0.28)}px Arial`;
+  ctx.font = `bold ${Math.round(size * 0.32)}px Arial`;
   ctx.textAlign = 'center';
-  ctx.fillText('KKP', x + size / 2, y + (size / 2) + 5);
+  ctx.fillText('KKP', x + size / 2, y + (size / 2) + 4);
   ctx.textAlign = 'left';
 }
 
-document.getElementById('btn-jepret-foto').addEventListener('click', function() {
+function gambarTeksDenganShadow(ctx, teks, x, y, fontStr, warna, maxW) {
+  let ukuran = parseFloat(fontStr.match(/(\d+(?:\.\d+)?)px/)[1]);
+  const prefix = fontStr.split(/\d+(?:\.\d+)?px/)[0];
+  ctx.font = `${prefix}${ukuran}px Arial`;
+
+  while (ctx.measureText(teks).width > maxW && ukuran > 9) {
+    ukuran -= 0.5;
+    ctx.font = `${prefix}${ukuran}px Arial`;
+  }
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+  ctx.shadowBlur = 4;
+  ctx.shadowOffsetX = 1;
+  ctx.shadowOffsetY = 1;
+  ctx.fillStyle = warna;
+  ctx.fillText(teks, x, y);
+  ctx.restore();
+}
+
+function bungkusTeksDuaBaris(ctx, teks, fontStr, maxW) {
+  ctx.font = fontStr;
+  if (ctx.measureText(teks).width <= maxW) {
+    return [teks];
+  }
+  const kata = teks.split(' ');
+  let baris1 = '';
+  let sisaIndex = 0;
+
+  for (let i = 0; i < kata.length; i++) {
+    const uji = baris1 ? `${baris1} ${kata[i]}` : kata[i];
+    if (ctx.measureText(uji).width <= maxW) {
+      baris1 = uji;
+      sisaIndex = i + 1;
+    } else {
+      break;
+    }
+  }
+  const baris2 = kata.slice(sisaIndex).join(' ');
+  return baris2 ? [baris1, baris2] : [baris1];
+}
+
+document.getElementById('btn-jepret-foto').addEventListener('click', async function() {
   const videoEl = document.getElementById('video-live');
   if (!videoEl.videoWidth || !stasiunAktif) return;
+
+  const btnJepret = this;
+  btnJepret.disabled = true;
+  btnJepret.innerText = 'Memproses...';
 
   const canvas = document.getElementById('watermark-canvas');
   const ctx = canvas.getContext('2d');
 
-  // Resolusi proporsional sesuai orientasi HP (Portrait / Landscape)
-  const maxDimensi = 1080;
-  const scale = Math.min(1, maxDimensi / Math.max(videoEl.videoWidth, videoEl.videoHeight));
-  canvas.width = Math.round(videoEl.videoWidth * scale);
-  canvas.height = Math.round(videoEl.videoHeight * scale);
-
-  const renderKanvas = (pakaiFileLogo, imgLogoEl) => {
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
-
-    const isPortrait = canvas.height > canvas.width;
-    const pad = Math.round(canvas.width * 0.025);
-    const boxW = canvas.width - (pad * 2);
-    const boxH = Math.max(88, Math.round(canvas.height * (isPortrait ? 0.14 : 0.21)));
-    const boxY = canvas.height - boxH - pad;
-
-    // Kotak latar biru dongker transparan
-    ctx.fillStyle = 'rgba(0, 32, 63, 0.85)';
-    ctx.fillRect(pad, boxY, boxW, boxH);
-
-    // Garis aksen kuning di kiri kotak
-    ctx.fillStyle = '#facc15';
-    ctx.fillRect(pad, boxY, 5, boxH);
-
-    // Logo KKP proporsional
-    const logoSize = Math.min(boxH - 16, Math.round(boxW * 0.19));
-    const logoX = pad + 10;
-    const logoY = boxY + Math.round((boxH - logoSize) / 2);
-
-    if (pakaiFileLogo && imgLogoEl) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(logoX, logoY, logoSize, logoSize);
-      ctx.drawImage(imgLogoEl, logoX + 2, logoY + 2, logoSize - 4, logoSize - 4);
-    } else {
-      gambarLencanaVektorKKP(ctx, logoX, logoY, logoSize);
-    }
-
-    // Ruang teks tersisa di kanan logo
-    const textX = logoX + logoSize + 10;
-    const maxTextW = (pad + boxW) - textX - 10;
-
-    // Fungsi otomatis mengecilkan font jika lebar teks melebihi ruang kotak
-    const tulisTeksFit = (teks, yPos, fontStyle, ukuranAwal, warna) => {
-      ctx.fillStyle = warna;
-      let ukuran = ukuranAwal;
-      ctx.font = `${fontStyle} ${ukuran}px Arial`;
-      while (ctx.measureText(teks).width > maxTextW && ukuran > 7.5) {
-        ukuran -= 0.5;
-        ctx.font = `${fontStyle} ${ukuran}px Arial`;
-      }
-      ctx.fillText(teks, textX, yPos);
-    };
-
-    const waktuJepret = new Date().toLocaleString('id-ID', {
-      day: '2-digit', month: 'short', year: 'numeric',
-      hour: '2-digit', minute: '2-digit', second: '2-digit'
-    }) + ' WIB';
-
-    const baseFont = Math.max(10, Math.round(boxH * 0.14));
-
-    tulisTeksFit('KEMENTERIAN KELAUTAN DAN PERIKANAN', boxY + Math.round(boxH * 0.22), 'bold', baseFont, '#ffffff');
-    tulisTeksFit('LOKA PENATAAN RUANG LAUT SERANG', boxY + Math.round(boxH * 0.39), 'bold', Math.round(baseFont * 0.9), '#bae6fd');
-    tulisTeksFit(`${stasiunAktif.misi} | Stasiun: ${stasiunAktif.kode}`, boxY + Math.round(boxH * 0.58), 'bold', Math.round(baseFont * 0.95), '#facc15');
-    tulisTeksFit(`${stasiunAktif.dms} (${stasiunAktif.lat}, ${stasiunAktif.lng})`, boxY + Math.round(boxH * 0.75), 'normal', Math.round(baseFont * 0.85), '#f1f5f9');
-    tulisTeksFit(`Waktu: ${waktuJepret} | ${stasiunAktif.sumber}`, boxY + Math.round(boxH * 0.91), 'normal', Math.round(baseFont * 0.82), '#cbd5e1');
-
-    try {
-      fotoBase64Aktif = canvas.toDataURL('image/jpeg', 0.80);
-    } catch (e) {
-      renderKanvas(false, null);
-      return;
-    }
-
-    document.getElementById('preview-foto-img').src = fotoBase64Aktif;
-    const btnUnduh = document.getElementById('btn-unduh-foto-langsung');
-    btnUnduh.href = fotoBase64Aktif;
-    btnUnduh.download = `${stasiunAktif.misi.replace(/\s+/g, '_')}_${stasiunAktif.kode}.jpg`;
-
-    document.getElementById('preview-foto-box').classList.remove('hidden');
-    matikanKamera();
-  };
-
-  if (window.location.protocol === 'file:') {
-    renderKanvas(false, null);
-  } else {
-    const imgLogo = new Image();
-    imgLogo.onload = () => renderKanvas(true, imgLogo);
-    imgLogo.onerror = () => renderKanvas(false, null);
-    imgLogo.src = '/logo-kkp.png';
+  const pilihanOrientasi = document.getElementById('orientasi-foto').value;
+  let targetMode = pilihanOrientasi;
+  if (targetMode === 'auto') {
+    targetMode = window.innerWidth >= window.innerHeight ? 'landscape' : 'portrait';
   }
+
+  const srcW = videoEl.videoWidth;
+  const srcH = videoEl.videoHeight;
+  const targetRatio = targetMode === 'landscape' ? (4 / 3) : (3 / 4);
+  const srcRatio = srcW / srcH;
+
+  let cropX = 0, cropY = 0, cropW = srcW, cropH = srcH;
+  if (srcRatio > targetRatio) {
+    cropW = Math.round(srcH * targetRatio);
+    cropX = Math.round((srcW - cropW) / 2);
+  } else if (srcRatio < targetRatio) {
+    cropH = Math.round(srcW / targetRatio);
+    cropY = Math.round((srcH - cropH) / 2);
+  }
+
+  canvas.width = targetMode === 'landscape' ? 1200 : 900;
+  canvas.height = targetMode === 'landscape' ? 900 : 1200;
+
+  const imgTile = await muatTileMiniMap(parseFloat(stasiunAktif.lat), parseFloat(stasiunAktif.lng), 15);
+  const imgLogo = await new Promise((resolve) => {
+    if (window.location.protocol === 'file:') return resolve(null);
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = '/logo-kkp.png';
+  });
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(videoEl, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
+
+  const grad = ctx.createLinearGradient(0, canvas.height * 0.58, 0, canvas.height);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  grad.addColorStop(1, 'rgba(0, 15, 30, 0.76)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, canvas.height * 0.58, canvas.width, canvas.height * 0.42);
+
+  const margin = Math.round(canvas.width * 0.032);
+
+  // Mini-Map di Pojok Kiri Atas
+  const mapSize = Math.round(Math.min(canvas.width, canvas.height) * 0.22);
+  gambarMiniMapTimemark(ctx, margin, margin, mapSize, imgTile);
+
+  // Label Instansi di Pojok Kanan Atas
+  ctx.save();
+  ctx.textAlign = 'right';
+  gambarTeksDenganShadow(ctx, 'LPRL SERANG - KKP', canvas.width - margin, margin + 22, 'bold 20px ', '#facc15', 320);
+  gambarTeksDenganShadow(ctx, 'Foto Survei Geotagging', canvas.width - margin, margin + 44, 'normal 14px ', '#ffffff', 320);
+  ctx.restore();
+
+  const now = new Date();
+  const jamStr = now.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
+  const tglStr = now.toLocaleDateString('id-ID', {
+    weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+  });
+  const kodeUnik = buatKodeFotoUnik();
+  const ketFoto = document.getElementById('keterangan-foto-aktif').value.trim();
+  const alamatFinal = document.getElementById('alamat-stasiun-aktif').value.trim() || stasiunAktif.alamat;
+
+  const textX = margin + 16;
+  const maxTextW = canvas.width - textX - margin - 26;
+
+  const barisKeterangan = [];
+  barisKeterangan.push({ teks: tglStr, warna: '#ffffff', style: 'bold ', size: 22 });
+
+  const barisAlamat = bungkusTeksDuaBaris(ctx, alamatFinal, 'bold 19px Arial', maxTextW);
+  barisAlamat.forEach(b => {
+    barisKeterangan.push({ teks: b, warna: '#ffffff', style: 'normal ', size: 19 });
+  });
+
+  const labelMisi = ketFoto
+    ? `${stasiunAktif.misi} (${stasiunAktif.kode}) — ${ketFoto}`
+    : `${stasiunAktif.misi} — Titik ${stasiunAktif.kode}`;
+  barisKeterangan.push({ teks: labelMisi, warna: '#fef08a', style: 'bold ', size: 18 });
+  barisKeterangan.push({ teks: stasiunAktif.derajatTm, warna: '#ffffff', style: 'bold ', size: 19 });
+  barisKeterangan.push({ teks: `Kode Foto: ${kodeUnik} | LPRL Serang`, warna: '#cbd5e1', style: 'normal ', size: 15 });
+
+  const lineSpacing = 26;
+  const textBlockH = barisKeterangan.length * lineSpacing;
+  const bottomY = canvas.height - margin;
+  const textStartY = bottomY - textBlockH + 18;
+
+  // Kartu Putih Jam Besar + Logo KKP (Spasi & jarak lega)
+  const pillH = 66;
+  const pillW = 228;
+  const pillY = textStartY - pillH - 28;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+  ctx.beginPath();
+  ctx.roundRect(margin, pillY, pillW, pillH, 10);
+  ctx.fill();
+
+  ctx.fillStyle = '#00203f';
+  ctx.font = 'bold 34px Arial';
+  ctx.letterSpacing = '1.5px';
+  ctx.fillText(jamStr, margin + 16, pillY + 45);
+  ctx.letterSpacing = '0px';
+
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(margin + 136, pillY + 12);
+  ctx.lineTo(margin + 136, pillY + pillH - 12);
+  ctx.stroke();
+
+  const logoSize = 46;
+  const logoX = margin + 156;
+  const logoY = pillY + 10;
+  if (imgLogo) {
+    ctx.drawImage(imgLogo, logoX, logoY, logoSize, logoSize);
+  } else {
+    gambarLencanaVektorKKP(ctx, logoX, logoY, logoSize);
+  }
+  ctx.restore();
+
+  // Garis Kuning Vertikal di Kiri Blok Teks
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(margin, textStartY - 18, 5, textBlockH - 4);
+
+  barisKeterangan.forEach((item, idx) => {
+    gambarTeksDenganShadow(
+      ctx,
+      item.teks,
+      textX,
+      textStartY + idx * lineSpacing,
+      `${item.style}${item.size}px `,
+      item.warna,
+      maxTextW
+    );
+  });
+
+  // Kode Verifikasi Vertikal di Tepi Kanan Foto
+  ctx.save();
+  ctx.translate(canvas.width - 14, canvas.height - margin);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+  ctx.font = 'bold 13px Arial';
+  ctx.fillText(`${kodeUnik}  LPRL-KKP Verified`, 0, 0);
+  ctx.restore();
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+  const nomorFoto = daftarFotoAktif.length + 1;
+  const namaSlug = stasiunAktif.misi.replace(/\s+/g, '_');
+  const namaFile = `${namaSlug}_${stasiunAktif.kode}_Foto${nomorFoto}.jpg`;
+
+  daftarFotoAktif.push({
+    idFoto: Date.now() + Math.random(),
+    namaFile,
+    keterangan: ketFoto || `Foto ${nomorFoto}`,
+    kodeUnik,
+    dataUrl
+  });
+
+  document.getElementById('keterangan-foto-aktif').value = '';
+  renderGaleriFotoStasiunAktif();
+
+  btnJepret.disabled = false;
+  btnJepret.innerText = 'Jepret Foto';
 });
 
+function renderGaleriFotoStasiunAktif() {
+  const box = document.getElementById('galeri-stasiun-box');
+  const grid = document.getElementById('daftar-foto-stasiun');
+  const counter = document.getElementById('jumlah-foto-stasiun');
+
+  counter.innerText = daftarFotoAktif.length;
+  if (daftarFotoAktif.length === 0) {
+    box.classList.add('hidden');
+    grid.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  grid.innerHTML = '';
+
+  daftarFotoAktif.forEach((foto, idx) => {
+    const card = document.createElement('div');
+    card.className = 'photo-card';
+    card.innerHTML = `
+      <img src="${foto.dataUrl}" alt="${foto.keterangan}">
+      <div class="photo-card-body">
+        <strong>#${idx + 1} ${foto.keterangan}</strong>
+        <div class="photo-card-actions">
+          <a href="${foto.dataUrl}" download="${foto.namaFile}" class="btn-export">Unduh</a>
+          <button type="button" class="btn-danger-small" onclick="hapusFotoSementara(${idx})">Hapus</button>
+        </div>
+      </div>
+    `;
+    grid.appendChild(card);
+  });
+}
+
+window.hapusFotoSementara = function(index) {
+  daftarFotoAktif.splice(index, 1);
+  renderGaleriFotoStasiunAktif();
+};
+
 // =========================================================================
-// 8. SIMPAN KE FOLDER KEGIATAN, HAPUS SATUAN, & RENDER ARSIP
+// 8. SIMPAN TITIK BESERTA SEMUA FOTONYA KE FOLDER & RENDER ARSIP
 // =========================================================================
 document.getElementById('btn-simpan-stasiun').addEventListener('click', async function() {
   if (!stasiunAktif) return;
 
+  const alamatFinal = document.getElementById('alamat-stasiun-aktif').value.trim() || stasiunAktif.alamat;
   const inputs = document.querySelectorAll('#dynamic-fields-container input');
   const atribut = {};
   inputs.forEach(inp => {
     atribut[inp.dataset.label] = inp.value || '-';
   });
 
-  const namaFileFoto = fotoBase64Aktif
-    ? `${stasiunAktif.misi.replace(/\s+/g, '_')}_${stasiunAktif.kode}.jpg`
+  const daftarNamaFile = daftarFotoAktif.length > 0
+    ? daftarFotoAktif.map(f => f.namaFile).join('; ')
     : 'Tidak ada foto';
 
   const dataLengkap = {
     ...stasiunAktif,
+    alamat: alamatFinal,
     atribut,
-    namaFileFoto,
-    foto: fotoBase64Aktif
+    namaFileFoto: daftarNamaFile,
+    fotos: daftarFotoAktif
   };
 
   try {
     await tambahKeDB(dataLengkap);
     stasiunAktif = null;
-    fotoBase64Aktif = null;
+    daftarFotoAktif = [];
     matikanKamera();
     document.getElementById('form-stasiun-panel').classList.add('hidden');
     await muatDanRenderArsip();
@@ -794,13 +1114,13 @@ document.getElementById('btn-simpan-stasiun').addEventListener('click', async fu
 
 document.getElementById('btn-batal-stasiun').addEventListener('click', function() {
   stasiunAktif = null;
-  fotoBase64Aktif = null;
+  daftarFotoAktif = [];
   matikanKamera();
   document.getElementById('form-stasiun-panel').classList.add('hidden');
 });
 
 window.hapusTitikSatuan = async function(idDb, kodeStasiun) {
-  if (confirm(`Hapus titik ${kodeStasiun} dari folder ini?`)) {
+  if (confirm(`Hapus titik ${kodeStasiun} beserta semua fotonya dari folder ini?`)) {
     await hapusItemById(idDb);
     await muatDanRenderArsip();
   }
@@ -856,7 +1176,7 @@ function renderTampilanFolderAktif() {
       color: '#ffffff',
       weight: 2,
       fillOpacity: isFolderIni ? 1 : 0.75
-    }).addTo(layerPinAktual).bindPopup(`<b>[${item.misi}] ${item.kode}</b><br>${item.dms}<br>${item.lat}, ${item.lng}`);
+    }).addTo(layerPinAktual).bindPopup(`<b>[${item.misi}] ${item.kode}</b><br>${item.alamat || ''}<br>${item.derajatTm || item.dms}`);
   });
 
   if (titikDalamFolder.length === 0) {
@@ -870,22 +1190,31 @@ function renderTampilanFolderAktif() {
       detailHtml += `<div>• <b>${k}:</b> ${v}</div>`;
     }
 
-    const fotoHtml = item.foto
-      ? `<img src="${item.foto}" class="log-thumb">`
-      : '';
+    const listFoto = Array.isArray(item.fotos)
+      ? item.fotos
+      : (item.foto ? [{ dataUrl: item.foto, namaFile: item.namaFileFoto, keterangan: 'Foto 1' }] : []);
 
-    const btnUnduhFotoHtml = item.foto
-      ? `<a href="${item.foto}" download="${item.namaFileFoto}" style="padding:6px 10px;background:#0284c7;color:#fff;border-radius:4px;font-size:12px;text-decoration:none;font-weight:bold;">Unduh Foto</a>`
-      : '';
+    let galeriHtml = '';
+    if (listFoto.length > 0) {
+      const kartuFoto = listFoto.map((f, idx) => `
+        <div class="photo-card">
+          <img src="${f.dataUrl}" alt="${f.keterangan}">
+          <div class="photo-card-body">
+            <span><b>#${idx + 1}</b> ${f.keterangan}</span>
+            <a href="${f.dataUrl}" download="${f.namaFile}" class="btn-export" style="padding:4px;font-size:10.5px;">Unduh Foto</a>
+          </div>
+        </div>
+      `).join('');
+      galeriHtml = `<div class="photo-grid" style="margin-top:8px;">${kartuFoto}</div>`;
+    }
 
     const li = document.createElement('li');
     li.innerHTML = `
-      <strong>${item.kode}</strong> — ${item.waktu}<br>
-      <small>Koordinat: ${item.dms} (${item.lat}, ${item.lng}) | ${item.sumber}</small>
+      <strong>${item.kode}</strong> — ${item.waktu} (${listFoto.length} Foto)<br>
+      <small>Lokasi: ${item.alamat || '-'}<br>Koordinat: ${item.derajatTm || item.dms} (${item.lat}, ${item.lng}) | ${item.sumber}</small>
       <div style="margin-top:6px;">${detailHtml}</div>
-      ${fotoHtml}
+      ${galeriHtml}
       <div class="item-actions">
-        ${btnUnduhFotoHtml}
         <button type="button" class="btn-delete-item" onclick="hapusTitikSatuan(${item.id}, '${item.kode}')">Hapus Titik</button>
       </div>
     `;
@@ -896,13 +1225,15 @@ function renderTampilanFolderAktif() {
 muatDanRenderArsip();
 
 // =========================================================================
-// 9. EKSPOR CSV, KML, & PAKET ZIP (PER FOLDER MAUPUN SEMUA FOLDER SEKALIGUS)
+// 9. EKSPOR CSV, KML, & PAKET ZIP MULTI-FOTO
 // =========================================================================
 function buatStringCSV(daftarData) {
-  let csv = 'Folder_Kegiatan,Jenis_Survei,Kode_Stasiun,Koordinat_DMS,Latitude_Desimal,Longitude_Desimal,Sumber_GPS,Waktu,Nama_File_Foto,Detail_Parameter\n';
+  let csv = 'Folder_Kegiatan,Jenis_Survei,Kode_Stasiun,Alamat_Lokasi,Koordinat_DMS,Latitude_Desimal,Longitude_Desimal,Sumber_GPS,Waktu,Jumlah_Foto,Daftar_File_Foto,Detail_Parameter\n';
   daftarData.forEach(d => {
     const detailStr = Object.entries(d.atribut).map(([k, v]) => `${k}: ${v}`).join(' | ');
-    csv += `"${d.misi}","${d.labelJenis}","${d.kode}","${d.dms}",${d.lat},${d.lng},"${d.sumber}","${d.waktu}","${d.namaFileFoto}","${detailStr}"\n`;
+    const jmlFoto = Array.isArray(d.fotos) ? d.fotos.length : (d.foto ? 1 : 0);
+    const alamatAman = (d.alamat || '-').replace(/"/g, '""');
+    csv += `"${d.misi}","${d.labelJenis}","${d.kode}","${alamatAman}","${d.dms}",${d.lat},${d.lng},"${d.sumber}","${d.waktu}",${jmlFoto},"${d.namaFileFoto}","${detailStr}"\n`;
   });
   return csv;
 }
@@ -914,7 +1245,7 @@ function buatStringKML(daftarData, namaDokumen) {
     placemarks += `
     <Placemark>
       <name>${d.misi} - ${d.kode}</name>
-      <description><![CDATA[Kegiatan: ${d.misi}<br>Jenis: ${d.labelJenis}<br>Koordinat DMS: ${d.dms}<br>Sumber: ${d.sumber}<br>Waktu: ${d.waktu}<br>File Foto: ${d.namaFileFoto}<br>${detailStr}]]></description>
+      <description><![CDATA[Kegiatan: ${d.misi}<br>Alamat: ${d.alamat || '-'}<br>Jenis: ${d.labelJenis}<br>Koordinat: ${d.derajatTm || d.dms}<br>Sumber: ${d.sumber}<br>Waktu: ${d.waktu}<br>File Foto: ${d.namaFileFoto}<br>${detailStr}]]></description>
       <Point><coordinates>${d.lng},${d.lat},0</coordinates></Point>
     </Placemark>`;
   });
@@ -941,9 +1272,10 @@ document.getElementById('btn-export-zip-folder').addEventListener('click', async
 
   const folderFoto = zip.folder(`Foto_${namaSlug}`);
   dataFolder.forEach(d => {
-    if (d.foto) {
-      folderFoto.file(d.namaFileFoto, d.foto.split(',')[1], { base64: true });
-    }
+    const listFoto = Array.isArray(d.fotos) ? d.fotos : (d.foto ? [{ dataUrl: d.foto, namaFile: d.namaFileFoto }] : []);
+    listFoto.forEach(f => {
+      folderFoto.file(f.namaFile, f.dataUrl.split(',')[1], { base64: true });
+    });
   });
 
   const blobZip = await zip.generateAsync({ type: 'blob' });
@@ -963,9 +1295,12 @@ document.getElementById('btn-export-zip-semua').addEventListener('click', async 
   zip.file(`Titik_Gabungan_Semua_Lokasi_${tgl}.kml`, buatStringKML(semuaArsipTitik, 'Rekap Gabungan Survei LPRL Serang'));
 
   semuaArsipTitik.forEach(d => {
-    if (d.foto) {
+    const listFoto = Array.isArray(d.fotos) ? d.fotos : (d.foto ? [{ dataUrl: d.foto, namaFile: d.namaFileFoto }] : []);
+    if (listFoto.length > 0) {
       const subFolder = zip.folder(d.misi.replace(/\s+/g, '_'));
-      subFolder.file(d.namaFileFoto, d.foto.split(',')[1], { base64: true });
+      listFoto.forEach(f => {
+        subFolder.file(f.namaFile, f.dataUrl.split(',')[1], { base64: true });
+      });
     }
   });
 

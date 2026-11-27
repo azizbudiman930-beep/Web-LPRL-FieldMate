@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "LPRL FieldMate - Surveyor KKP",
   "short_name": "LPRL FieldMate",
   "description": "Aplikasi Navigasi Survei Laut, KML Tracking, dan Geotagging Offline LPRL Serang",
@@ -6,7 +7,7 @@
   "scope": "/",
   "display": "standalone",
   "background_color": "#00203f",
-  "theme_color": "#003366",
+  "theme_color": "#00203f",
   "icons": [
     {
       "src": "/logo-kkp.png",
